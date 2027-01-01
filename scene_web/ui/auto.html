@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>3D Gen · Scene workspace</title>
+  <link rel="stylesheet" href="/ui/style.css?v=report-images1">
+  <script src="/ui/watch.js?v=7" defer></script>
+  <script src="/ui/auto.js?v=reference-pairs2" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><span class="brandmark">◈</span>3D<span>GEN</span><span class="brand-divider"></span><small>SCENE DEBUGGER</small></a>
+  <nav><a href="/" class="button small">+ New scene</a></nav>
+</header>
+<main>
+  <div class="page-head"><div><span class="eyebrow">IMAGE TO EDITABLE SCENE</span><h1>3D Scene Debugger</h1><p>Một ảnh RGB · Tái tạo từng vật thể · Lắp ráp tuần tự</p></div><span class="pill">LOCAL INFERENCE</span></div>
+  <div class="workspace">
+    <aside class="panel controls">
+      <div class="panel-head"><h2>Input &amp; settings</h2></div>
+      <form id="run-form" class="control-body">
+        <label class="drop-zone" id="drop-zone"><span class="upload-symbol">↥</span><strong>Chọn ảnh</strong><span class="muted" id="file-name">Kéo thả hoặc bấm để chọn</span><input id="file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <p class="note">PNG, JPG, WEBP · 32 MiB / 20 MP</p>
+        <details><summary>Thông số nâng cao</summary><div class="options">
+          <label>Residual masks<input id="residual-limit" type="number" min="0" max="5" value="5" required></label>
+          <label>Contact evidence threshold<input id="contact-threshold" type="number" min="0" max="1" step="any" value="0.1" required></label>
+          <label>Contact pixel tolerance (image ratio)<input id="contact-pixel-ratio" type="number" min="0" max="1" step="any" value="0.02" required></label>
+          <label>Contact 3D tolerance (depth ratio)<input id="contact-depth-ratio" type="number" min="0" max="1" step="any" value="0.01" required></label>
+          <label>Collision loss strength<input id="collision-weight" type="number" min="0" max="10000" step="any" value="20" required></label>
+          <label>Correspondence / fallback prior strength<input id="correspondence-weight" type="number" min="0" max="10000" step="any" value="1.0" required></label>
+          <label>Gravity strength<input id="gravity-strength" type="number" min="0" max="10000" step="any" value="0.25" required></label>
+          <label>Contact guidance<input id="contact-guidance" type="number" min="0" max="1" step="any" value="0.25" required></label>
+          <label>Contact capture radius<input id="contact-radius" type="number" min="0.001" max="0.25" step="any" value="0.25" required></label>
+          <label>GD learning rate<input id="joint-lr" type="number" min="0.001" max="0.1" step="0.001" value="0.005" required></label>
+          <label>Preview interval<input id="joint-preview" type="number" min="5" max="200" value="20" required></label>
+        </div><p class="note">Hai lượt MASt3R, GD 300 bước; scale phụ thuộc axial depth.</p></details>
+        <button class="primary wide" id="run" type="submit">Dựng cảnh</button>
+        <div id="resume-controls" class="options" hidden>
+          <label for="restart-phase">Chạy lại từ bước</label>
+          <select id="restart-phase" aria-label="Chạy lại từ bước"></select>
+          <button class="wide" id="resume" type="button">Chạy lại từ bước đã chọn</button>
+          <p class="note" id="resume-note">Giữ kết quả các bước trước; tạo run mới để so sánh.</p>
+        </div>
+        <button class="wide" id="cancel" type="button" disabled>Dừng job</button>
+        <p id="error" class="error" role="alert" hidden></p>
+      </form>
+      <div class="panel-head"><h2>Pipeline</h2></div>
+      <ol id="steps" class="steps"></ol>
+    </aside>
+    <div class="main-column">
+      <section class="panel"><div class="panel-head"><h2>Pipeline status</h2><span id="job-status" class="pill">IDLE</span></div>
+        <div class="stage-status"><p id="status" aria-live="polite">Chọn một ảnh để bắt đầu.</p><progress id="progress" max="8" value="0"></progress></div>
+        <details class="inset"><summary>Ảnh đầu vào</summary><div class="image-frame" style="height:240px"><img id="reference" alt="Ảnh đầu vào" hidden><span id="reference-empty" class="muted">Chưa chọn ảnh</span></div></details>
+      </section>
+      <section id="observation-panel" class="panel" hidden>
+        <div class="panel-head"><h2>Observation previews</h2><span class="pill">INPUT GEOMETRY</span></div>
+        <div class="observation-grid">
+          <figure id="obs-depth-card" hidden><figcaption>MoGe-2 · Depth <a id="obs-depth-link" download="depth.png">PNG ↓</a></figcaption><img id="obs-depth" alt="Estimated depth"><small>Near: yellow · Far: purple · Invalid: dark grey (2–98 percentile)</small></figure>
+          <figure id="obs-mask-card" hidden><figcaption>RAM++ / SAM 3 · Segmentation <a id="obs-mask-link" download="instances.png">PNG ↓</a></figcaption><img id="obs-mask" alt="Final instance masks"></figure>
+          <figure id="obs-contact-card" hidden><figcaption>Contact evidence <a id="obs-contact-link" download="contact-pair.png">PNG ↓</a></figcaption><select id="obs-pair" aria-label="Contact pair"></select><img id="obs-contact" alt="Contact evidence for selected pair" hidden><small id="obs-contact-info"></small><small>Orange / blue: selected masks · Green: samples passing the 3D distance test. Not confirmed contact.</small><a id="obs-contact-sheet" target="_blank" rel="noopener">Open original diagnostic sheet ↗</a></figure>
+          <figure id="obs-ref-card" hidden style="grid-column:1/-1"><figcaption>Local reference selection <a id="obs-ref-link" download="reference.png">PNG ↓</a></figcaption><select id="obs-ref-select" aria-label="Reference object"></select><img id="obs-ref" alt="Selected reference and Manhattan bounds" hidden><small id="obs-ref-info"></small><details class="inset" open><summary>Reference candidates / rejection reasons</summary><pre id="obs-ref-pairs" style="white-space:pre-wrap;max-height:340px;overflow:auto"></pre></details></figure>
+        </div>
+      </section>
+      <section id="report-image-panel" class="panel" hidden>
+        <div class="panel-head"><h2>Report images</h2><span class="pill">2D ARTIFACTS</span></div>
+        <details class="inset" id="report-gallery">
+          <summary>Browse and download all report figures <span id="report-image-count" class="muted"></span></summary>
+          <div class="report-gallery-body">
+            <p class="note">Ảnh từ đúng run đang xem. Chọn nhóm và ảnh để xem/tải file riêng; các góc nhìn 3D vẫn dùng 3D Watch. Ảnh từng vòng RAM++ chỉ có ở run mới hoặc chạy lại phân đoạn.</p>
+            <div class="report-selectors"><label>Group<select id="report-image-group"></select></label><label>Image<select id="report-image-select"></select></label></div>
+            <div class="tools"><button id="report-image-prev" type="button" class="small">◀</button><button id="report-image-next" type="button" class="small">▶</button><button id="report-image-refresh" type="button" class="small">Refresh</button><a id="report-image-open" target="_blank" rel="noopener" class="button small" hidden>Open full size</a><a id="report-image-download" class="button primary small" hidden>Download image</a></div>
+            <div class="report-image-frame"><img id="report-image-preview" alt="Selected report image" hidden><span id="report-image-empty" class="muted">Choose an image.</span></div>
+            <small id="report-image-note" aria-live="polite"></small>
+            <div class="tools"><a id="report-image-group-zip" class="button small" hidden>Download group ZIP</a><a id="report-image-all-zip" class="button primary small" hidden>Download all 2D images</a></div>
+            <small>ZIP giới hạn 256 MiB, có manifest liệt kê ảnh bị bỏ qua. Ảnh được tạo từ dữ liệu đã lưu trên CPU; nhóm có nhiều ảnh có thể mất thời gian khi tải ZIP.</small>
+          </div>
+        </details>
+      </section>
+      <section id="viewer-panel" class="panel" hidden><div class="panel-head"><h2>3D Watch</h2><span class="pill">RECORD / REPLAY</span></div>
+      <div class="tools"><button id="open-viewer" class="primary small">Open watch</button><button id="reset-view" disabled>Fit scene</button><button id="original-camera">Original camera</button><label><input type="checkbox" id="wireframe"> Wireframe</label></div>
+      <div id="viewport" class="viewport"></div>
+      <div class="tools"><button id="watch-prev">◀</button><button id="watch-play">Play</button><button id="watch-next">▶</button><button id="watch-live">Latest</button><select id="watch-stage"></select><input id="watch-iter" type="range" min="0" max="0" value="0"><span id="watch-label"></span></div>
+      <div class="tools"><select id="watch-object"></select><label><input type="checkbox" id="watch-mesh" checked> Mesh</label><label><input type="checkbox" id="watch-sdf"> SDF slice</label><label><input type="checkbox" id="watch-moge-before"> Object original (yellow)</label><label><input type="checkbox" id="watch-moge-after"> Object mapped (magenta)</label><label><input type="checkbox" id="watch-neighbours-before"> Anchors original (orange)</label><label><input type="checkbox" id="watch-neighbours-after"> Anchors mapped (cyan)</label><label><input type="checkbox" id="watch-box" checked> AABB</label><label><input type="checkbox" id="watch-ref" checked> Reference</label><label><input type="checkbox" id="watch-pairs" checked> Align points</label><label><input type="checkbox" id="watch-surface-samples"> Surface (yellow)</label><label><input type="checkbox" id="watch-interior-samples"> Interior (purple)</label><label><input type="checkbox" id="watch-planes" checked> Structures</label></div>
+      <div class="tools" id="watch-slice-controls" hidden>
+        <label>Slice axis <select id="watch-slice-axis"><option value="0">X / YZ</option><option value="1" selected>Y / XZ</option><option value="2">Z / XY</option></select></label>
+        <label>Position <input type="range" id="watch-slice-pos" min="0" max="1000" value="500" step="1" style="width:220px"></label>
+        <label>Contrast (cm) <input id="watch-slice-range" type="range" min="0.5" max="20" step="0.5" value="3"></label>
+        <span id="watch-slice-label"></span>
+        <span style="display:inline-block;width:110px;height:12px;background:linear-gradient(90deg,#d00000,#fff,#004aff)"></span><span>− inside · 0 · + outside</span>
+      </div>
+      <div class="tools"><label><input type="checkbox" id="watch-contact-only"> Contact evidence only</label><span id="watch-contact-status"></span></div>
+      <div class="tools"><span title="Normalized mesh pose in Manhattan world coordinates; translation in metres, Euler XYZ in degrees, uniform scale">Pose (world · m / ° / scale):</span><output id="watch-pose" style="font-family:monospace;white-space:nowrap;overflow-x:auto;max-width:100%">Pose: —</output></div>
+      <div class="tools" id="watch-gradient-controls">
+        <span>Gradient descent:</span>
+        <label><input type="checkbox" id="watch-grad-observation"> <span id="watch-grad-observation-label">Image + depth / pose prior</span></label>
+        <label><input type="checkbox" id="watch-grad-collision"> SDF collision</label>
+        <label><input type="checkbox" id="watch-grad-contact"> Contact</label>
+        <label><input type="checkbox" id="watch-grad-gravity"> Gravity</label>
+        <label><input type="checkbox" id="watch-grad-desperate_push"> Desperate push</label>
+        <label>Display gain <input id="watch-grad-gain" type="range" min="-2" max="2" step="0.1" value="0"></label>
+        <span style="color:#64ff70">Translation</span><span style="color:#ff62bf">Rotation axis (right-hand)</span>
+        
+        <span id="watch-grad-status">Select an GD iteration.</span>
+      </div>
+      <div id="watch-mast3r-first" class="inset" hidden>
+        <div class="panel-head"><h2>MASt3R 1 · current object</h2><span id="watch-mast3r-first-status" class="pill">—</span></div>
+        <p class="note">Source: render tại pose SAM3D. Pass 1 khóa scale SAM3D (6-DoF). Target: ảnh gốc đã mask.</p>
+        <div class="images" style="grid-template-columns:repeat(3,minmax(0,1fr));padding:0">
+          <figure><figcaption>Rendered source</figcaption><div class="image-frame" style="height:220px"><img id="watch-mast3r-first-source" alt="MASt3R first source" hidden><span id="watch-mast3r-first-source-empty" class="muted">Chưa có ảnh source</span></div></figure>
+          <figure><figcaption>Original target</figcaption><div class="image-frame" style="height:220px"><img id="watch-mast3r-first-target" alt="MASt3R first target" hidden><span id="watch-mast3r-first-target-empty" class="muted">Chưa có ảnh target</span></div></figure>
+          <figure><figcaption>Correspondence / inliers</figcaption><div class="image-frame" style="height:220px"><img id="watch-mast3r-first-pairs" alt="MASt3R first correspondences" hidden><span id="watch-mast3r-first-pairs-empty" class="muted">Chưa có ảnh correspondence</span></div></figure>
+        </div>
+        <pre id="watch-mast3r-first-info" style="max-height:220px;overflow:auto;padding:12px;white-space:pre-wrap;margin-top:12px"></pre>
+      </div>
+      <div id="watch-mast3r-second" class="inset" hidden>
+        <div class="panel-head"><h2>MASt3R 2 · current object</h2><span id="watch-mast3r-second-status" class="pill">—</span></div>
+        <p class="note">Source: render sau pass 1 (hoặc SAM3D nếu thất bại), đã soft multiply với target mask trước crop. Pass 2: 7-DoF. Target: ảnh gốc đã mask.</p>
+        <div class="images" style="grid-template-columns:repeat(3,minmax(0,1fr));padding:0">
+          <figure><figcaption>Rendered source</figcaption><div class="image-frame" style="height:220px"><img id="watch-mast3r-second-source" alt="MASt3R second source" hidden><span id="watch-mast3r-second-source-empty" class="muted">Chưa có ảnh source</span></div></figure>
+          <figure><figcaption>Original target</figcaption><div class="image-frame" style="height:220px"><img id="watch-mast3r-second-target" alt="MASt3R second target" hidden><span id="watch-mast3r-second-target-empty" class="muted">Chưa có ảnh target</span></div></figure>
+          <figure><figcaption>Correspondence / inliers</figcaption><div class="image-frame" style="height:220px"><img id="watch-mast3r-second-pairs" alt="MASt3R second correspondences" hidden><span id="watch-mast3r-second-pairs-empty" class="muted">Chưa có ảnh correspondence</span></div></figure>
+        </div>
+        <pre id="watch-mast3r-second-info" style="max-height:220px;overflow:auto;padding:12px;white-space:pre-wrap;margin-top:12px"></pre>
+      </div>
+      <p id="viewer-status" class="note inset"></p><pre id="watch-info" style="max-height:340px;overflow:auto;padding:12px;white-space:pre-wrap"></pre></section>
+      <section id="download-panel" class="panel" hidden><div class="panel-head"><h2>Outputs</h2></div><div id="downloads" class="artifacts inset"></div><details class="inset"><summary>Technical artifacts</summary><div id="technical-downloads" class="artifacts"></div></details></section>
+    </div>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,14 @@
+rl-games==1.1.4
+termcolor==1.1.0
+tensorboard==2.14.0
+protobuf==3.20.3
+trimesh==3.23.5
+smplx==0.1.28
+scipy==1.9.1
+numpy==1.24.4
+wandb
+pyyaml
+tqdm
+joblib
+viser==1.0.24
+opencv-python==4.6.0.66

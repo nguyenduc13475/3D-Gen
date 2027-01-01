@@ -1,0 +1,13 @@
+.venv
+.vscode
+.env
+.scene_web/
+__pycache__/
+checkpoints/
+third_party/
+logs/
+baseline/
+data/
+report/
+presentation/
+/evaluation/qualitative-inputs/
