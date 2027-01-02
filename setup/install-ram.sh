@@ -26,5 +26,6 @@ if [ "$(git -C "$repo" rev-parse HEAD)" != "$commit" ]; then
   git -C "$repo" checkout "$commit"
 fi
 "$py" setup/download-ram.py
+SCENE_RAM_PYTHON="$py" bash setup/build-ram-embeddings.sh
 "$py" -m pip check
 printf 'RAM_PLUS_SETUP_OK\n'

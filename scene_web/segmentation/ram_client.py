@@ -1,4 +1,4 @@
-"""Manage the RAM++ worker and read its native tags."""
+"""Manage the RAM++ worker and read its image-conditioned tags."""
 
 import json
 import os

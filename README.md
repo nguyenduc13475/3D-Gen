@@ -29,7 +29,7 @@ Run the bootstrap script:
 bash setup/bootstrap-auto.sh
 ```
 
-This installs system dependencies, retrieves model source code, creates environments, downloads checkpoints and installs the assembly and web runtimes. Installation output is recorded in `logs/bootstrap.log`.
+This installs system dependencies, retrieves model source code, creates environments, downloads checkpoints, precomputes the supplementary RAM++ text embeddings and installs the assembly and web runtimes. Installation output is recorded in `logs/bootstrap.log`.
 
 ### Run the application
 
@@ -50,7 +50,7 @@ Keep `.env` and `.scene_web/access-token` private. To rerun a phase, use **Chạ
 | Stage | Method | Purpose |
 | --- | --- | --- |
 | 1. Depth estimation | MoGe-2 | Estimate camera intrinsics, depth and a dense point map. |
-| 2. Segmentation | RAM++, SAM 3 | Identify objects and structural surfaces, refine coverage using local image crops and residual point prompts, and infer pairwise contact evidence. |
+| 2. Segmentation | RAM++ (native + open-set), SAM 3 | Identify objects and structural surfaces, refine coverage using local image crops and residual point prompts, and infer pairwise contact evidence. |
 | 3. Asset generation | SAM 3D | Reconstruct textured object meshes and initial similarity transformations; construct structural plane meshes. |
 | 4. Geometry preparation | Voxel SDFs, mesh sampling, rendering | Normalize geometry, prepare collision queries and render object-level matching inputs. |
 | 5. Initial alignment | MASt3R, RANSAC, weighted Umeyama | Run two independent matching passes against the original observation; cache pass-two inliers and similarity. |
@@ -58,9 +58,29 @@ Keep `.env` and `.scene_web/access-token` private. To rerun a phase, use **Chạ
 | 7. Sequential assembly | Support-based local reference, GD | Refine and commit one object at a time while keeping previously committed objects and structural planes fixed. |
 | 8. Export | GLB, geometric and image metrics | Export the initial and final layouts, evaluate results and package diagnostics. |
 
+### Supplementary RAM++ vocabulary
+
+The segmentation frontend uses native RAM++ tags together with image-conditioned tags from a small supplementary vocabulary. Edit the `EXTRA_CONCEPTS` list in `scene_web/segmentation/ram_vocabulary.py` to add or remove noun phrases. Build the embeddings once after changing this list:
+
+```bash
+bash setup/build-ram-embeddings.sh
+```
+
+The setup helper installs the pinned OpenAI CLIP implementation if needed and runs the embedding builder. If CLIP is already installed in the RAM++ environment, the Python module can also be run directly:
+
+```bash
+/venv/scene-ram/bin/python -m scene_web.segmentation.ram_vocabulary
+```
+
+CLIP ViT-B/16 encodes a fixed set of text descriptions for each concept. The normalized description vectors are retained individually so RAM++ can combine them using image-dependent weights. The cache at `checkpoints/ram/openset-embeddings.pt` is tied to the vocabulary and encoder configuration. An absent or stale cache prevents open-set inference until it is rebuilt. CLIP is not loaded during scene reconstruction.
+
+For the full image and each feedback crop, RAM++ first predicts native tags with its pretrained class thresholds, then predicts supplementary tags using the same pretrained model and an open-set threshold of 0.5. The union of these tags is passed to SAM 3 through the existing concept filtering and mask selection pipeline. Supplementary phrases are not unconditional SAM 3 prompts. No model is fine-tuned.
+
+For native-only segmentation, set `SCENE_RAM_OPENSET=0` when starting the application or benchmark. The supplementary vocabulary can increase coverage but may also add false positives, and the second tagging pass increases inference cost.
+
 ### Sequential assembly
 
-Both MASt3R passes run before sequential assembly. Pass one refines rotation and translation with the normalized SAM 3D scale fixed throughout RANSAC and weighted refitting. Pass two fades the rendered RGB toward white outside the observed mask using a Gaussian of distance to the mask (sigma = max(1 pixel, 2% of target bbox diagonal)), before cropping in camera pixel coordinates. It uses this view and unchanged original RGB/mask/depth to establish fixed correspondences and a free-scale weighted Umeyama solution. The underlying render XYZ, hit mask and coverage gate are unchanged. No MASt3R inference is performed during insertion.
+Both MASt3R passes run before sequential assembly. Pass one refines rotation and translation with the normalized SAM 3D scale fixed throughout RANSAC and weighted refitting. Pass two fades the rendered RGB toward white outside the observed mask using a Gaussian of distance to the mask (sigma = max(1 pixel, 2% of target bbox diagonal)), before cropping in camera pixel coordinates. It uses this view and unchanged original RGB/mask/depth to establish fixed correspondences and a free-scale weighted Umeyama solution. The Gaussian fade modifies only the RGB matching input; rendered XYZ, hit masks and coverage checks use the original geometry. No MASt3R inference is performed during insertion.
 
 For each object in the insertion order:
 
@@ -162,6 +182,7 @@ Each reconstruction run is stored under `static/<scene-id>/assembly/runs/<job-id
 | `preview.png`, `layout.png` | Camera-view renders of the final and initial layouts. |
 | `report.json` | Object transformations, exclusions, warnings and evaluation metrics. |
 | `segmentation.json`, `instances.png` | Segmentation results and visualization. |
+| `ram-tags.json` | Per-crop native and supplementary tags, merged tags and vocabulary identity. |
 | `matched.json`, `second-matched.json`, `initialization.json` | Both independent matching results and insertion order. |
 | `sequential-debug.json`, `physics-debug.json` | Per-object refinement records and optimization diagnostics. |
 | `trace-index.json`, `trace-*.jpg` | Assembly timelapse. |
@@ -177,7 +198,7 @@ Evaluation includes visible-mask IoU, recall, front spill, relative depth error 
 
 ## Evaluation and reproducibility
 
-The `evaluation/` directory contains the ReplicaCAD benchmark tools, including an identity-reference ablation. See [`evaluation/README.md`](evaluation/README.md) for benchmark commands, metric definitions and external baseline protocols. The submitted CO4029 report records preliminary results on 40 ReplicaCAD scenes. The current source snapshot may differ from the version used to produce those results; do not assume that rerunning the current defaults will reproduce every reported number without the matching code revision, inputs and options.
+The `evaluation/` directory contains the ReplicaCAD benchmark tools, including an identity-reference ablation. See [`evaluation/README.md`](evaluation/README.md) for benchmark commands, metric definitions and external baseline protocols. The submitted CO4029 report records preliminary results on 40 ReplicaCAD scenes. The current source snapshot may differ from the version used to produce those results; The supplementary vocabulary has not been evaluated on the reported benchmark. Use the corresponding code revision, inputs and options to reproduce reported results; native-only tagging is available through `SCENE_RAM_OPENSET=0`. Use a separate results directory for new vocabulary configurations.
 
 ## Repository structure
 
@@ -208,6 +229,6 @@ The backend runs one GPU job at a time. Model-specific phases execute in separat
 
 ## Acknowledgements
 
-The system builds upon [RAM++](https://github.com/xinyu1205/recognize-anything), [SAM 3](https://github.com/facebookresearch/sam3), [MoGe](https://github.com/microsoft/MoGe), SAM 3D, [MASt3R](https://github.com/naver/mast3r), PyTorch, nvdiffrast, FastAPI and Three.js.
+The system builds upon [RAM++](https://github.com/xinyu1205/recognize-anything), [SAM 3](https://github.com/facebookresearch/sam3), [MoGe](https://github.com/microsoft/MoGe), SAM 3D, [OpenAI CLIP](https://github.com/openai/CLIP), [MASt3R](https://github.com/naver/mast3r), PyTorch, nvdiffrast, FastAPI and Three.js.
 
 Developed as a specialized project (CO4029), Faculty of Computer Science and Engineering, Ho Chi Minh City University of Technology, VNU-HCM.

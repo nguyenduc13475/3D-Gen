@@ -24,6 +24,10 @@ bash evaluation/benchmark.sh status
 
 `REPLICA_PYTHON=/absolute/path/to/replica-test/bin/python` overrides `conda run -n replica-test`. `BENCHMARK_PYTHON` overrides `/venv/scene-web/bin/python`. For custom paths use the separate commands (`prepare --output INPUTS`, `infer/eval/compare --inputs INPUTS --output RESULTS`). `smoke` prepares all 40 inputs but only infers/evaluates the first one.
 
+### Segmentation configuration
+
+The current frontend defaults to native plus supplementary open-set RAM++ tagging. To run native-only tagging, prefix the inference command with `SCENE_RAM_OPENSET=0`. This disables the supplementary vocabulary but does not restore other historical implementation differences. The supplementary vocabulary has not been evaluated on the submitted benchmark. Keep separate result directories for different vocabulary configurations; completed cached stages are not regenerated automatically.
+
 ### Frozen protocol
 
 One seeded 960×720, 85° HFOV view per distinct baked layout. Round-robin macro layout groups with seed 42, excluding development layout `Baked_sc1_staging_00`. Camera is 1.5 m above a sampled navigable point, random yaw; first of 64 deterministic candidates satisfying >=95% positive finite depth, p10>=0.2 m, median>=0.8 m, p90-p10>=0.8 m. This is a deliberately predeclared camera-quality filter, not filtering based on reconstruction. All 40 layout IDs and per-view camera metadata/hashes are saved. No dynamics steps. All are variations of the same apartment, not 40 independent buildings. Existing selection/input mismatch fails rather than silently regenerating. RGB alone enters inference; GT depth and camera are evaluation-only. No ICP or GT scale alignment.
