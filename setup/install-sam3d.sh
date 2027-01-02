@@ -85,7 +85,23 @@ export PIP_FIND_LINKS=https://nvidia-kaolin.s3.us-east-2.amazonaws.com/torch-2.5
 "$python" -m pip install --no-build-isolation -e "$repo[inference]"
 "$python" -m pip install 'huggingface-hub[cli]==0.36.0' python-dotenv
 stage=hydra-patch
-(cd "$repo" && "$python" patching/hydra)
+
+(cd "$root" && sha256sum -c setup/patches/hydra-core-utils.sha256)
+
+"$python" - "$root/setup/patches/hydra-core-utils.py" <<'PY'
+import hydra
+import shutil
+import sys
+from pathlib import Path
+
+if hydra.__version__ != "1.3.2":
+    raise RuntimeError("Unsupported Hydra version")
+
+target = Path(hydra.__file__).parent / "core" / "utils.py"
+
+shutil.copyfile(sys.argv[1], target)
+print("Hydra patch applied successfully", flush=True)
+PY
 fi
 stage=dependency-cleanup
 "$python" - <<'PY'
